@@ -88,7 +88,7 @@ def _pick_available_model(base_url: str, key: str) -> Optional[str]:
         ids = [m.get("id", "") for m in items if m.get("id")]
         skip = ("whisper", "guard", "tts", "embed", "moderation", "safeguard", "playai")
         chat_ids = [m for m in ids if not any(s in m.lower() for s in skip)]
-        for pref in ("llama-3.3", "llama-3.1-70b", "llama-3.1-8b", "qwen", "llama", "gemma", "mixtral"):
+        for pref in ("llama-3.3", "llama-3.1-8b", "llama-3.1-70b", "llama", "mixtral", "gemma", "qwen"):
             for m in chat_ids:
                 if pref in m.lower():
                     return m
@@ -103,6 +103,7 @@ def invoke_llm(
     provider: Optional[str] = None,
     model: Optional[str] = None,
     base_url: Optional[str] = None,
+    max_tokens: int = 450,
 ) -> str:
     prov = (provider or os.getenv("LLM_PROVIDER", "groq")).strip().lower()
     defaults = PROVIDER_DEFAULTS.get(prov, PROVIDER_DEFAULTS["groq"])
@@ -152,12 +153,13 @@ def invoke_llm(
                     "model": m,
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0.3,
+                    "max_tokens": max_tokens,
                 },
                 timeout=60,
             )
 
         resp = _post(chosen_model)
-        if resp.status_code == 404:
+        if resp.status_code == 404 or (resp.status_code == 429 and "OTPM" in resp.text):
             fallback = _pick_available_model(chosen_base, key)
             if fallback and fallback != chosen_model:
                 _resolved_models[prov] = fallback
@@ -258,7 +260,7 @@ class RunRequest(BaseModel):
     provider: Optional[str] = None
     model: Optional[str] = None
     base_url: Optional[str] = None
-    max_papers: int = Field(default=5, ge=2, le=10)
+    max_papers: int = Field(default=3, ge=2, le=8)
 
 
 class PaperResult(BaseModel):
@@ -359,16 +361,12 @@ def run_review(req: RunRequest):
         if not source_text:
             continue
 
-        sum_prompt = f"""Generate a concise 250-word structured summary of this paper focusing on:
-- Core research problem
-- Methodology used
-- Key findings
-- Significance of results
+        sum_prompt = f"""Summarize this paper in ~150 words covering: problem, method, key findings, significance.
 
 Title: {paper['title']}
-Paper text: {source_text[:12000]}"""
+Paper text: {source_text[:4000]}"""
 
-        summary = invoke_llm(sum_prompt, req.api_key, req.provider, req.model, req.base_url)
+        summary = invoke_llm(sum_prompt, req.api_key, req.provider, req.model, req.base_url, max_tokens=260)
         summarized_papers.append(
             PaperResult(
                 id=paper["id"],
@@ -394,7 +392,7 @@ Summaries:
 For the given query, template, and summaries, answer 3 to 5 key questions using the given summaries.
 Give answers in paragraph format with specific citations to the papers above."""
 
-    data_summary = invoke_llm(data_sum_prompt, req.api_key, req.provider, req.model, req.base_url)
+    data_summary = invoke_llm(data_sum_prompt, req.api_key, req.provider, req.model, req.base_url, max_tokens=450)
 
     review_prompt = f"""Generate a detailed and well-structured 'Related Work' section for the query: "{req.query}".
 Organize it with clear academic headings (Introduction, Theoretical Foundations, Experimental or Algorithmic Approaches, Key Findings, Current Challenges, Future Directions).
@@ -402,7 +400,7 @@ Organize it with clear academic headings (Introduction, Theoretical Foundations,
 Data Provided:
 {data_summary}"""
 
-    review = invoke_llm(review_prompt, req.api_key, req.provider, req.model, req.base_url)
+    review = invoke_llm(review_prompt, req.api_key, req.provider, req.model, req.base_url, max_tokens=750)
 
     eval_prompt = f"""You are a critical evaluator of literature reviews. Evaluate the following literature review on "{req.query}" and determine if it meets academic standards.
 
@@ -413,7 +411,7 @@ Evaluate on: Comprehensiveness, Structure, Critical analysis, Coherence, Academi
 If the review meets all criteria adequately, respond ONLY with "ACCEPTABLE".
 Otherwise respond ONLY with "NEEDS IMPROVEMENT"."""
 
-    evaluation = invoke_llm(eval_prompt, req.api_key, req.provider, req.model, req.base_url)
+    evaluation = invoke_llm(eval_prompt, req.api_key, req.provider, req.model, req.base_url, max_tokens=32)
 
     return RunResponse(
         papers=summarized_papers,
