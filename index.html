@@ -602,7 +602,9 @@
           api_key: keyInput.value.trim() || null
         })
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = {};
+      try { data = JSON.parse(rawText); } catch { data = { detail: rawText || `HTTP ${res.status}` }; }
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       state.template = data.template;
       state.keywords = data.keywords || [];
@@ -639,7 +641,9 @@
           max_papers: 5
         })
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = {};
+      try { data = JSON.parse(rawText); } catch { data = { detail: rawText || `HTTP ${res.status}` }; }
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       panes.papers.innerHTML = data.papers.map((p) => (
         `<article class="runner-paper">

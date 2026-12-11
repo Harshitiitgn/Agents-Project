@@ -10,8 +10,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -74,12 +72,13 @@ PROVIDER_DEFAULTS = {
 }
 
 
-def get_llm(
+def invoke_llm(
+    prompt: str,
     api_key: Optional[str] = None,
     provider: Optional[str] = None,
     model: Optional[str] = None,
     base_url: Optional[str] = None,
-):
+) -> str:
     prov = (provider or os.getenv("LLM_PROVIDER", "groq")).strip().lower()
     defaults = PROVIDER_DEFAULTS.get(prov, PROVIDER_DEFAULTS["groq"])
     chosen_model = (model or os.getenv("LLM_MODEL") or defaults["model"]).strip()
@@ -95,13 +94,44 @@ def get_llm(
     if not key:
         raise HTTPException(
             status_code=400,
-            detail=f"Missing API key for provider '{prov}'. Enter it in the form or set LLM_API_KEY on the server.",
+            detail=f"Missing API key for provider '{prov}'. Paste your API key in the form or set LLM_API_KEY on Render.",
         )
 
-    if prov == "gemini":
-        return ChatGoogleGenerativeAI(model=chosen_model, google_api_key=key)
+    try:
+        if prov == "gemini":
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{chosen_model}:generateContent"
+            resp = requests.post(
+                url,
+                params={"key": key},
+                json={"contents": [{"parts": [{"text": prompt}]}]},
+                timeout=60,
+            )
+            if not resp.ok:
+                raise HTTPException(status_code=502, detail=f"Gemini API error ({resp.status_code}): {resp.text[:300]}")
+            data = resp.json()
+            return data["candidates"][0]["content"]["parts"][0]["text"].strip()
 
-    return ChatOpenAI(model=chosen_model, api_key=key, base_url=chosen_base)
+        resp = requests.post(
+            f"{chosen_base.rstrip('/')}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": chosen_model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.3,
+            },
+            timeout=60,
+        )
+        if not resp.ok:
+            raise HTTPException(status_code=502, detail=f"{prov} API error ({resp.status_code}): {resp.text[:300]}")
+        data = resp.json()
+        return data["choices"][0]["message"]["content"].strip()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"{prov} request failed: {type(exc).__name__}: {exc}")
 
 
 def fix_arxiv_id(arxiv_id: str) -> str:
@@ -210,9 +240,18 @@ class RunResponse(BaseModel):
 @app.get("/api/health")
 def health():
     bundle = get_faiss_bundle()
+    has_key = bool(
+        os.getenv("LLM_API_KEY", "").strip()
+        or os.getenv("GROQ_API_KEY", "").strip()
+        or os.getenv("OPENROUTER_API_KEY", "").strip()
+        or os.getenv("HF_TOKEN", "").strip()
+        or os.getenv("GEMINI_API_KEY", "").strip()
+    )
     return {
         "status": "ok",
         "mode": "faiss" if bundle is not None else "arxiv_live",
+        "default_provider": os.getenv("LLM_PROVIDER", "groq"),
+        "has_server_key": has_key,
         "faiss_index_present": FAISS_INDEX_PATH.exists(),
         "paper_ids_present": PAPER_IDS_PATH.exists(),
     }
@@ -220,8 +259,6 @@ def health():
 
 @app.post("/api/start", response_model=StartResponse)
 def start_review(req: StartRequest):
-    llm = get_llm(req.api_key, req.provider, req.model, req.base_url)
-
     template_prompt = f"""Based on the following query, generate a set of questions that need to be answered to create a literature review on the topic.
 
 Query: {req.query}
@@ -231,7 +268,7 @@ Just generate the questions, no need to answer them.
 Format: One question per line.
 Only questions are required, no additional text."""
 
-    template = llm.invoke(template_prompt).content.strip()
+    template = invoke_llm(template_prompt, req.api_key, req.provider, req.model, req.base_url)
     questions = [line.strip() for line in template.splitlines() if line.strip()]
 
     kw_prompt = f"""Based on the following query and template, suggest 5-10 relevant keywords to locate academic papers.
@@ -242,7 +279,7 @@ Return your answer as a comma-separated list.
 Just provide the keywords, no additional text.
 No fullstop at the end."""
 
-    raw_kw = llm.invoke(kw_prompt).content.strip()
+    raw_kw = invoke_llm(kw_prompt, req.api_key, req.provider, req.model, req.base_url)
     keywords = [kw.strip().rstrip(".") for kw in raw_kw.split(",") if kw.strip()]
 
     mode = "faiss" if get_faiss_bundle() is not None else "arxiv_live"
@@ -251,7 +288,6 @@ No fullstop at the end."""
 
 @app.post("/api/run", response_model=RunResponse)
 def run_review(req: RunRequest):
-    llm = get_llm(req.api_key, req.provider, req.model, req.base_url)
     bundle = get_faiss_bundle()
     mode = "faiss" if bundle is not None else "arxiv_live"
 
@@ -293,7 +329,7 @@ def run_review(req: RunRequest):
 Title: {paper['title']}
 Paper text: {source_text[:12000]}"""
 
-        summary = llm.invoke(sum_prompt).content.strip()
+        summary = invoke_llm(sum_prompt, req.api_key, req.provider, req.model, req.base_url)
         summarized_papers.append(
             PaperResult(
                 id=paper["id"],
@@ -319,7 +355,7 @@ Summaries:
 For the given query, template, and summaries, answer 3 to 5 key questions using the given summaries.
 Give answers in paragraph format with specific citations to the papers above."""
 
-    data_summary = llm.invoke(data_sum_prompt).content.strip()
+    data_summary = invoke_llm(data_sum_prompt, req.api_key, req.provider, req.model, req.base_url)
 
     review_prompt = f"""Generate a detailed and well-structured 'Related Work' section for the query: "{req.query}".
 Organize it with clear academic headings (Introduction, Theoretical Foundations, Experimental or Algorithmic Approaches, Key Findings, Current Challenges, Future Directions).
@@ -327,7 +363,7 @@ Organize it with clear academic headings (Introduction, Theoretical Foundations,
 Data Provided:
 {data_summary}"""
 
-    review = llm.invoke(review_prompt).content.strip()
+    review = invoke_llm(review_prompt, req.api_key, req.provider, req.model, req.base_url)
 
     eval_prompt = f"""You are a critical evaluator of literature reviews. Evaluate the following literature review on "{req.query}" and determine if it meets academic standards.
 
@@ -338,7 +374,7 @@ Evaluate on: Comprehensiveness, Structure, Critical analysis, Coherence, Academi
 If the review meets all criteria adequately, respond ONLY with "ACCEPTABLE".
 Otherwise respond ONLY with "NEEDS IMPROVEMENT"."""
 
-    evaluation = llm.invoke(eval_prompt).content.strip()
+    evaluation = invoke_llm(eval_prompt, req.api_key, req.provider, req.model, req.base_url)
 
     return RunResponse(
         papers=summarized_papers,
