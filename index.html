@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="sharp" data-ground="sand" data-buttons="tonal" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Literature Review Agent: automated arXiv synthesis with LangGraph</title>
+<meta name="description" content="A 6-node LangGraph workflow that searches FAISS embeddings, refines keywords with you, and writes academic Related Work reviews using Gemini 2.0 Flash.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Literature Review Agent: automated arXiv synthesis with LangGraph">
+<meta property="og:description" content="A 6-node LangGraph workflow that searches FAISS embeddings, refines keywords with you, and writes academic Related Work reviews using Gemini 2.0 Flash.">
+<meta property="og:image" content="share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0f0f0f">
+<!-- <link rel="canonical" href="https://literature-review-agent.example/"> -->
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Reddit+Sans:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/layout/demo.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<style>
+:root {
+  --p-bg: #0f0f0f; --p-surface: #1a1a1a; --p-ink: #ffffff; --p-muted: #8f8f8f;
+  --p-accent: #dafa9c; --p-accent-ink: #0f0f0f; --p-action: #dafa9c; --p-action-ink: #0f0f0f;
+  --p-inv-bg: #ffffff; --p-inv-surface: #ececec; --p-inv-ink: #0f0f0f; --p-inv-muted: #5f5f5f;
+  --p-inv-accent: #0f0f0f; --p-inv-accent-ink: #ffffff; --p-inv-action: #0f0f0f; --p-inv-action-ink: #ffffff;
+  --font-display: "Reddit Sans", system-ui, sans-serif;
+  --font-text: "Reddit Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.03em;
+  --display-tracking-xl: -0.04em;
+}
+</style>
+<link rel="stylesheet" href="assets/ui/base.css">
+<link rel="stylesheet" href="assets/ui/window/fragment.css">
+<link rel="stylesheet" href="assets/ui/pipeline-board/fragment.css">
+<link rel="stylesheet" href="assets/ui/terminal-run/fragment.css">
+<link rel="stylesheet" href="assets/ui/doc/fragment.css">
+<link rel="stylesheet" href="assets/ui/code/fragment.css">
+<link rel="stylesheet" href="assets/diagrams/diagram.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/line-carries-colour/moment.js">
+<style>
+  .hero__art > .ly-piece--note { left: var(--s-6); bottom: var(--s-6); width: 300px; z-index: 2; }
+  .d-note__line { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 13px; color: #3d4247; border-top: 1px solid rgb(0 0 0 / .06); }
+  .d-note__line:first-of-type { border-top: 0; }
+  .d-note__line i { width: 18px; height: 18px; border-radius: 50%; flex: none; display: grid; place-items: center; background: #e7f4ec; color: #17673f; font-style: normal; font-size: 13px; font-weight: 700; }
+  .d-note__line i.warn { background: #fdf0dc; color: #8a5300; }
+  .d-note__line b { font-weight: 500; color: #16181a; }
+  .hero__proof { font-size: var(--t-small); color: var(--muted); }
+  .ly-piece--main .d-row { grid-template-columns: 36px minmax(0, 1fr) 56px 96px; }
+  .ly-piece--main .d-main { padding-right: var(--ly-cut-room); }
+  #workflow .panel { --p-h: 320px; }
+  #architecture .dg-panel { --p-h: 420px; height: var(--p-h); background: var(--bg); border: 1px solid rgb(255 255 255 / .1); border-radius: var(--r-lg); overflow: hidden; }
+  #quickstart .qs-panel { --p-h: 360px; height: var(--p-h); background: var(--surface); border: 1px solid rgb(255 255 255 / .1); border-radius: var(--r-lg); position: relative; overflow: hidden; }
+  .close__word { font-size: clamp(32px, 6.2vw, 94px); }
+  .app-frame-wrap { margin-top: var(--s-6); }
+  .app-frame-wrap .ui-win { width: 100%; min-height: 440px; }
+  @media (max-width: 1023px) {
+    .hero__art > .ly-piece--note { left: var(--s-4); bottom: var(--s-4); width: 270px; }
+    #workflow { --h: 2; }
+    #architecture { --h: 2; }
+    #quickstart { --h: 2; }
+  }
+  @media (max-width: 639px) {
+    .ly-piece--main .d-row { grid-template-columns: 36px minmax(0, 1fr) 96px; }
+    #workflow .panel { --p-h: 210px; }
+    #workflow .stage { --fade-h: 40px; }
+    #architecture .dg-panel { --p-h: 300px; }
+    #quickstart .qs-panel { --p-h: 300px; }
+    .app-frame-wrap .ui-win { min-height: 360px; }
+  }
+</style>
+</head>
+<body>
+<!-- type: software
+     deal: hero collage, nav nav-centre, close close-word, footer footer-dark, rhythm surface-pairs, buttons tonal, mark stack, grounds bg-dusk/plain/surface/bg-dots, effect silk-folds/painterly-landscape
+     moments: line-carries-colour on #architecture -->
+<header class="nav nav--centre">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">Skip to content</a>
+    <a class="nav__logo" href="#top"><span class="mark" data-mark="stack" aria-hidden="true"></span>Literature Review Agent</a>
+    <nav class="nav__links" aria-label="Main">
+      <div class="nav__item">
+        <a class="nav__link" href="#workbench">Workbench <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <div class="nav__menu">
+          <div class="wrap grid">
+            <div class="menu-col span-4">
+              <p class="t-label">Graph Nodes</p>
+              <a href="#workbench">Template Generator<span>7 to 10 research questions</span></a>
+              <a href="#workbench">Keyword Pipeline<span>Interactive +, -, and = editing</span></a>
+              <a href="#workflow">Data Curator<span>Four-tool ReactAgent retrieval</span></a>
+            </div>
+            <div class="menu-col span-4">
+              <p class="t-label">Synthesis</p>
+              <a href="#architecture">Data Summarizer<span>Answers key research questions</span></a>
+              <a href="#architecture">Review Evaluator<span>Accepts or routes back for depth</span></a>
+              <a href="#quickstart">Python Runner<span>Local execution and benchmark</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="nav__item"><a class="nav__link" href="#workflow">Workflow</a></div>
+      <div class="nav__item"><a class="nav__link" href="#architecture">Architecture</a></div>
+      <div class="nav__item"><a class="nav__link" href="#quickstart">Quickstart</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="btn btn--primary" href="#quickstart">Get the source code</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text grid hero__grid">
+      <div class="hero__text span-5">
+        <h1 id="hero-h">Automated literature reviews from arXiv papers</h1>
+        <p class="hero__lead">A 6-node LangGraph workflow searches 768-dimensional FAISS embeddings, refines keywords with you, and writes Related Work sections using Gemini 2.0 Flash.</p>
+        <div class="btn-row">
+          <a class="btn btn--primary" href="#quickstart">Get the source code<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+          <a class="btn btn--secondary" href="#architecture">See the architecture</a>
+        </div>
+        <p class="hero__proof">MIT licensed Python system using LangGraph, FAISS, PyMuPDF, and BM25S.</p>
+      </div>
+      <div class="hero__art span-6 start-7" data-fx="silk-folds" data-fx-seed="11" role="img" aria-label="Literature Review Agent StateGraph window listing ranked arXiv papers and an evaluator status card">
+        <div class="ly-piece ly-piece--main d-win" aria-hidden="true">
+          <div class="d-win__bar"><span class="d-win__dots"><i></i><i></i><i></i></span><span>literature_review.py · StateGraph</span></div>
+          <div class="d-win__body">
+            <div class="d-side">
+              <span><i></i>Template</span><span class="is-on"><i></i>Data Curator</span><span><i></i>Keywords</span><span><i></i>Summarizer</span><span><i></i>Review</span>
+              <span class="d-side__label">Indexes</span><span><i></i>FAISS (768d)</span><span><i></i>BM25S</span>
+            </div>
+            <div class="d-main">
+              <div class="d-main__head"><h4>Retrieved arXiv papers</h4><span class="d-btn">Rank k=15</span></div>
+              <div class="d-tabs"><span class="is-on">Ranked 15</span><span>Summarized 8</span><span>Similar 4</span></div>
+              <div class="d-rows">
+                <div class="d-row"><span class="d-thumb" style="background:#e9e4d6"></span><div><b>Ion-Specific Colloid Potentials</b><small>arXiv:2311.14902 · all-mpnet-base-v2</small></div><span class="num">0.94</span><span class="d-chip">Ranked #1</span></div>
+                <div class="d-row"><span class="d-thumb" style="background:#d9e5d6"></span><div><b>Hofmeister Series in Electrolytes</b><small>arXiv:2401.08421 · nprobe 50</small></div><span class="num">0.91</span><span class="d-chip">Summarized</span></div>
+                <div class="d-row"><span class="d-thumb" style="background:#dce2ea"></span><div><b>Mean Force Modeling in Salt</b><small>arXiv:2309.04118 · PyMuPDF 15k</small></div><span class="num">0.88</span><span class="d-chip">Summarized</span></div>
+                <div class="d-row"><span class="d-thumb" style="background:#f0e2c8"></span><div><b>Van der Waals Surface Coupling</b><small>arXiv:2212.09310 · Citation link</small></div><span class="num">0.84</span><span class="d-chip d-chip--low">Evaluating</span></div>
+                <div class="d-row"><span class="d-thumb" style="background:#e4e0ea"></span><div><b>Debye Screening at High Molarity</b><small>arXiv:2305.11804 · FAISS match</small></div><span class="num">0.79</span><span class="d-chip">Queued</span></div>
+                <div class="d-row"><span class="d-thumb" style="background:#e9e4d6"></span><div><b>Colloidal Dispersion Stability</b><small>arXiv:2402.01933 · FAISS match</small></div><span class="num">0.76</span><span class="d-chip">Queued</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ly-piece ly-piece--note d-card" aria-hidden="true" data-ly-steps="700">
+          <div class="d-card__row"><h5>Review Evaluator</h5><span class="d-chip" data-step data-step-at="4">ACCEPTABLE</span></div>
+          <div class="d-note__line" data-step><i>✓</i><span><b>7–10 questions</b> drafted in template</span></div>
+          <div class="d-note__line" data-step><i>✓</i><span><b>15 papers</b> ranked via FAISS search</span></div>
+          <div class="d-note__line" data-step><i>✓</i><span><b>6-section</b> Related Work generated</span></div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <section class="section bg-dusk" id="workbench" style="--h: 1" aria-labelledby="workbench-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="workbench-h">Interactive keyword control inside the graph.</h2>
+        <p class="measure">Edit suggested terms with +, -, or = commands before the Data Curator queries the FAISS index.</p>
+      </div>
+      <div class="app-frame-wrap">
+        <div class="ui ui-panel ui-win" data-ui="window" data-open="Pending" data-work="Curating" data-done="Approved">
+          <div class="ui-win__bar">
+            <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="ui-win__crumb">StateGraph <i>/</i> <b>human_feedback_on_keywords</b></span>
+            <span class="ui-spacer"></span>
+            <span class="ui-win__search" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">+colloid, -2, =new_terms</span><span class="ui-kbd">/</span></span>
+          </div>
+          <div class="ui-win__body">
+            <nav class="ui-win__side" aria-hidden="true">
+              <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>template_generator<em>9</em></span>
+              <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="6" r="2.5"/><path d="M3.5 13.5c.6-2.3 2.4-3.5 4.5-3.5s3.9 1.2 4.5 3.5"/></svg>suggest_keywords<em>7</em></span>
+              <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>human_feedback<em>HIL</em></span>
+              <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg>data_curator</span>
+              <span class="ui-win__label">Synthesis</span>
+              <span class="ui-win__nav"><span class="ui-win__hash">#</span>data_summarizer</span>
+              <span class="ui-win__nav"><span class="ui-win__hash">#</span>review_generator</span>
+            </nav>
+            <div class="ui-win__main">
+              <div class="ui-win__cols" aria-hidden="true"><span>Node</span><span>State payload</span><span>Status</span><span>Limit</span></div>
+              <ul class="ui-win__rows">
+                <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">TG</span><span class="ui-win__who">template_generator</span><span class="ui-win__sub">Drafted 8 research questions from query</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">7-10</span></li>
+                <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">SK</span><span class="ui-win__who">suggest_keywords</span><span class="ui-win__sub">ion-specific effects, colloid potentials, Hofmeister</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">5-10</span></li>
+                <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">HF</span><span class="ui-win__who">human_feedback</span><span class="ui-win__sub">Applied +hofmeister_series and removed index 4</span><span class="ui-win__st is-you" data-st>Approved</span><span class="ui-win__age">HIL</span></li>
+                <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">DC</span><span class="ui-win__who">data_curator</span><span class="ui-win__sub">Searching Faiss_AP_FT/faiss.index at nprobe 50</span><span class="ui-win__st" data-st>Running</span><span class="ui-win__age">k=15</span></li>
+                <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">DS</span><span class="ui-win__who">data_summarizer</span><span class="ui-win__sub">Answers 3 to 5 core questions from summaries</span><span class="ui-win__st" data-st>Pending</span><span class="ui-win__age">3-5</span></li>
+                <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">RG</span><span class="ui-win__who">review_generator</span><span class="ui-win__sub">Writes 6-section Related Work for review_evaluator</span><span class="ui-win__st" data-st>Pending</span><span class="ui-win__age">50 rec</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section g2" id="workflow" style="--h: 2" aria-labelledby="workflow-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head">
+          <h2 id="workflow-h">Four tools inside the Data Curator. <span class="muted">Every step runs in a LangGraph ReactAgent.</span></h2>
+        </div>
+        <div class="grid">
+          <article class="card card--row card--open span-6">
+            <h3>Searches FAISS vector indexes</h3>
+            <p>Encodes approved keywords with all-mpnet-base-v2 and retrieves the top 15 papers at nprobe 50.</p>
+            <div class="panel" data-fx="painterly-landscape" data-fx-seed="21" data-fx-palette='{"bg":"#d9ccb7","surface":"#e9e0d2","ink":"#2a2622","accent":"#a8794a"}'>
+              <div class="stage stage--fade-b"><div class="at-corner fit" style="--fit-max:520px" data-ui-loop>
+                <div class="ui ui-panel ui-pipe" data-ui="pipeline-board">
+                  <div class="ui-pipe__head">
+                    <svg class="ui-icon ui-pipe__branch" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5" r="1.5"/><path d="M4.5 5v6M11.5 6.5c0 2.6-2.2 3.6-5.6 4.6"/></svg>
+                    <span class="ui-pipe__repo">data_curator</span><i class="ui-pipe__slash">/</i><code class="ui-pipe__ref">react</code>
+                    <span class="ui-pipe__run">#50</span>
+                    <span class="ui-spacer"></span>
+                    <span class="ui-pipe__total"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 5.5v3l2 1.25M6.5 1.75h3"/></svg><span data-pipe-total>14.2s</span></span>
+                    <span class="ui-chip ui-chip--ink ui-chip--live ui-pipe__chip" data-pipe-chip data-done="Curated">Running</span>
+                  </div>
+                  <ol class="ui-pipe__steps">
+                    <li class="ui-pipe__step is-done" data-step="encode"><span class="ui-pipe__ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-pipe__name"><span class="ui-pipe__tool" aria-hidden="true"><img data-icon="python" src="assets/icons/python.svg" alt=""></span><span class="ui-pipe__nm">Embed</span></span><code class="ui-pipe__cmd">all-mpnet-base-v2</code><span class="ui-pipe__time" data-time>1.1s</span><span class="ui-pipe__bar"><i></i></span></li>
+                    <li class="ui-pipe__step is-done" data-step="search"><span class="ui-pipe__ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-pipe__name"><span class="ui-pipe__tool" aria-hidden="true"><img data-icon="pytorch" src="assets/icons/pytorch.svg" alt=""></span><span class="ui-pipe__nm">FAISS</span></span><code class="ui-pipe__cmd">index.search(k=15)</code><span class="ui-pipe__time" data-time>0.4s</span><span class="ui-pipe__bar"><i></i></span></li>
+                    <li class="ui-pipe__step is-run" data-step="rank" style="--k:0.65"><span class="ui-pipe__ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-pipe__name"><span class="ui-pipe__tool" aria-hidden="true"><img data-icon="gemini" src="assets/icons/gemini.svg" alt=""></span><span class="ui-pipe__nm">Rank</span></span><code class="ui-pipe__cmd">gemini-2.0-flash</code><span class="ui-pipe__time" data-time="6.2s">4.8s</span><span class="ui-pipe__bar"><i></i></span></li>
+                    <li class="ui-pipe__step" data-step="summarize"><span class="ui-pipe__ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-pipe__name"><span class="ui-pipe__tool" aria-hidden="true"><img data-icon="langchain" src="assets/icons/langchain.svg" alt=""></span><span class="ui-pipe__nm">Summarize</span></span><code class="ui-pipe__cmd">fitz.open(pdf_id)</code><span class="ui-pipe__time" data-time="6.5s">Queued</span><span class="ui-pipe__bar"><i></i></span></li>
+                  </ol>
+                </div>
+              </div></div>
+            </div>
+          </article>
+
+          <article class="card card--row card--open span-6">
+            <h3>Expands through similar papers</h3>
+            <p>Calls find_similar_papers on reference titles to pull neighboring studies from the index.</p>
+            <div class="panel" data-fx="painterly-landscape" data-fx-seed="22" data-fx-palette='{"bg":"#c6d3df","surface":"#d6e0e9","ink":"#25303a","accent":"#3f6a92"}'>
+              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:460px">
+                <div class="ui ui-panel ui-code" data-ui="code">
+                  <div class="ui-code__tabs">
+                    <span class="ui-code__tab is-on"><i class="ui-code__lang">PY</i>literature_review.py</span>
+                    <span class="ui-spacer"></span>
+                    <span class="ui-chip ui-chip--plain ui-code__chip" data-code-chip>@tool</span>
+                  </div>
+                  <pre class="ui-code__pre"><code><span class="ui-code__ln" data-n="161"><span class="k">def</span> <span class="f">find_similar_papers</span>(paper_name: <span class="k">str</span>):</span>
+<span class="ui-code__ln" data-n="162">  emb = model.<span class="f">encode</span>(paper_query)</span>
+<span class="ui-code__ln is-mark" data-n="163">  _, I = index.<span class="f">search</span>(emb, k=<span class="n">15</span>)</span>
+<span class="ui-code__ln" data-n="164">  <span class="k">return</span> paper_ids.<span class="f">take</span>(I)</span></code></pre>
+                  <div class="ui-code__hint" data-code-hint><span class="ui-dot"></span><span data-code-text>Expands citation neighbors across 768-dim vectors.</span></div>
+                </div>
+              </div></div>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="grid">
+          <article class="card card--row card--open span-6">
+            <h3>Ranks candidates by query</h3>
+            <p>Scores retrieved papers with Gemini 2.0 Flash before downloading full PDFs from arXiv.</p>
+            <div class="panel" data-fx="painterly-landscape" data-fx-seed="23" data-fx-palette='{"bg":"#cdd6c6","surface":"#dce3d6","ink":"#262d24","accent":"#6c8e63"}'>
+              <div class="stage"><div class="at-rise fit" style="--fit-max:440px">
+                <div class="ui ui-panel ui-term" data-ui="terminal-run">
+                  <div class="ui-term__head">
+                    <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="ui-term__title">rank_papers</span>
+                    <span class="ui-meta">gemini-2.0-flash</span>
+                    <span class="ui-spacer"></span>
+                    <span class="ui-chip ui-chip--plain ui-term__branch">k=15</span>
+                  </div>
+                  <div class="ui-term__screen" data-term-screen>
+                    <div class="ui-term__track" data-term-track>
+                      <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/curator</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>rank_papers(papers, query)</span></div>
+                      <div class="ui-term__ln ui-term__meter" data-term-out data-term-meter><span class="ui-term__bar" style="--p:1"><i></i></span><span class="ui-term__count" data-term-count>15 of 15 scored</span></div>
+                      <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">arXiv:2311.14902</span><span class="ui-term__n">rank #1</span><span class="ui-term__t">0.94</span></div>
+                      <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">arXiv:2401.08421</span><span class="ui-term__n">rank #2</span><span class="ui-term__t">0.91</span></div>
+                      <div class="ui-term__ln ui-term__done" data-term-out data-term-done><span class="ui-term__ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.3 2.4 2.4 4.6-5"/></svg></span><b>Ranked</b><span class="ui-term__dim">15 papers</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div></div>
+            </div>
+          </article>
+
+          <article class="card card--row card--open span-6">
+            <h3>Summarizes full PDFs</h3>
+            <p>Extracts up to 15,000 characters via PyMuPDF into 500-word structured summaries.</p>
+            <div class="panel" data-fx="painterly-landscape" data-fx-seed="24" data-fx-palette='{"bg":"#d9ccb7","surface":"#e9e0d2","ink":"#2a2622","accent":"#a8794a"}'>
+              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:460px">
+                <div class="ui ui-doc" data-ui="doc">
+                  <article class="ui-doc__page">
+                    <div class="ui-doc__label">arXiv:2311.14902 · 500-word summary</div>
+                    <div class="ui-doc__title">Core Methodology &amp; Findings</div>
+                    <div class="ui-doc__text">Explicit-solvent molecular dynamics shows <mark class="ui-doc__mark is-on">ion-specific hydration shells</mark> alter colloid-colloid potentials of mean force.</div>
+                    <div class="ui-doc__text">Extracted 15,000 chars via PyMuPDF and synthesized against template question 3.</div>
+                  </article>
+                  <aside class="ui-doc__note ui-panel is-on" aria-live="polite">
+                    <div class="ui-doc__kind"><span class="ui-doc__dot"></span><span data-doc-kind>Summary</span></div>
+                    <div class="ui-doc__msg" data-doc-msg>4 fields captured: problem, method, findings, significance.</div>
+                    <div class="ui-doc__where" data-doc-where>summarize_papers()</div>
+                  </aside>
+                </div>
+              </div></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ground-surface" id="architecture" style="--h: 1" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}' aria-labelledby="architecture-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="architecture-h">Bidirectional feedback before the final review.</h2>
+      </div>
+      <div class="grid grid--top fill">
+        <div class="span-5 stack-4">
+          <p>The Data Summarizer answers 3 to 5 key questions from aggregated paper summaries. If context is thin, it returns NO SUFFICIENT INFORMATION and routes back to the Data Curator.</p>
+          <p>Once the Review Generator drafts the 6-section Related Work output, the Review Evaluator checks structure, coherence, and critical analysis before accepting or requesting another pass.</p>
+          <ul class="rows">
+            <li><span class="rows__name">Graph recursion limit</span><span class="rows__value">50 steps</span></li>
+            <li><span class="rows__name">Paper limit</span><span class="rows__value">15 papers</span></li>
+            <li><span class="rows__name">Output structure</span><span class="rows__value">6 academic sections</span></li>
+          </ul>
+        </div>
+        <div class="span-6 start-7">
+          <div class="dg-panel">
+            <div class="dg" data-diagram><script type="application/json">{"layout":"lanes","size":"card","alt":"LangGraph workflow connecting Template Generator, Data Curator tools, Data Summarizer, and Review Evaluator","core":{"id":"curator","label":"Data Curator","icon":"langchain","meta":"ReactAgent"},"input":{"id":"template","label":"Template","icon":"python","meta":"7-10 Qs"},"lanes":[{"id":"search","label":"Search & Rank","icon":"pytorch","meta":"FAISS k=15"},{"id":"summarize","label":"Summarize PDFs","icon":"gemini","meta":"500 words"},{"id":"evaluate","label":"Review Evaluator","icon":"langchain","meta":"ACCEPTABLE"}],"motion":{"cycle":3.2}}</script></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section bg-dots" id="quickstart" style="--h: 1" aria-labelledby="quickstart-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="quickstart-h">Run the pipeline in Python.</h2>
+        <p class="measure">Configure your Gemini API key and FAISS index files, then run interactively or via the benchmark entry point.</p>
+      </div>
+      <div class="grid grid--top fill">
+        <div class="span-5 stack-4">
+          <ul class="rows">
+            <li><span class="rows__name">Main script</span><span class="rows__value">literature_review.py</span></li>
+            <li><span class="rows__name">Abstracts &amp; BM25</span><span class="rows__value">dataset/*.pkl</span></li>
+            <li><span class="rows__name">Vector index</span><span class="rows__value">Faiss_AP_FT/faiss.index</span></li>
+            <li><span class="rows__name">Embedding model</span><span class="rows__value">all-mpnet-base-v2</span></li>
+            <li><span class="rows__name">LLM backend</span><span class="rows__value">gemini-2.0-flash</span></li>
+          </ul>
+          <p class="t-small muted">Requires PyMuPDF, Sentence Transformers, FAISS, BM25S, LangChain, and LangGraph.</p>
+        </div>
+        <div class="span-6 start-7">
+          <div class="qs-panel">
+            <div class="stage"><div class="at-rise fit" style="--fit-max:560px">
+              <div class="ui ui-panel ui-term" data-ui="terminal-run">
+                <div class="ui-term__head">
+                  <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="ui-term__title">Agents-Project-main</span>
+                  <span class="ui-meta">python</span>
+                  <span class="ui-spacer"></span>
+                  <span class="ui-chip ui-chip--plain ui-term__branch">MIT</span>
+                </div>
+                <div class="ui-term__screen" data-term-screen>
+                  <div class="ui-term__track" data-term-track>
+                    <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/Agents-Project-main</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>export GEMINI_API_KEY="your_key"</span></div>
+                    <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/Agents-Project-main</span><span class="ui-term__sig">$</span><span class="ui-term__typed">python literature_review.py</span></div>
+                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">Template Generator</span><span class="ui-term__n">8 questions</span><span class="ui-term__t">ready</span></div>
+                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">Data Curator</span><span class="ui-term__n">15 papers</span><span class="ui-term__t">ranked</span></div>
+                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">Review Evaluator</span><span class="ui-term__n">6 sections</span><span class="ui-term__t">ACCEPTABLE</span></div>
+                    <div class="ui-term__ln ui-term__done" data-term-out data-term-done><span class="ui-term__ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.3 2.4 2.4 4.6-5"/></svg></span><b>Related Work ready</b><span class="ui-term__dim">literature_review.py</span></div>
+                  </div>
+                </div>
+              </div>
+            </div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer closing footer--dark ground-inverse" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div>
+          <h2 id="close-h">Build your next literature review.</h2>
+          <p class="t-lead">MIT licensed Python source in Agents-Project-main.</p>
+        </div>
+        <a class="btn btn--primary" href="#quickstart">Get the source code<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true">Literature Review Agent</p>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top"><span class="mark" data-mark="stack" aria-hidden="true"></span>Literature Review Agent</a>
+          <p class="footer__lede">Multi-agent arXiv literature review system built with LangGraph, FAISS, and Gemini 2.0 Flash.</p>
+        </div>
+        <div class="span-2 footer__col"><h3>Workbench</h3><ul><li><a href="#workbench">StateGraph</a></li><li><a href="#workbench">Keywords</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Workflow</h3><ul><li><a href="#workflow">FAISS Search</a></li><li><a href="#workflow">Summarizer</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Architecture</h3><ul><li><a href="#architecture">Feedback Loop</a></li><li><a href="#architecture">Evaluator</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Project</h3><ul><li><a href="#quickstart">Quickstart</a></li><li><a href="README.md">README</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 Literature Review Agent &nbsp; MIT License</span>
+        <div class="socials"></div>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+<script type="module" src="assets/diagrams/mount.js"></script>
+</body>
+</html>
