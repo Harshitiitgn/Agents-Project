@@ -1,0 +1,318 @@
+import os
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import fitz  # PyMuPDF
+import requests
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from langchain_google_genai import ChatGoogleGenerativeAI
+from pydantic import BaseModel, Field
+
+BASE_DIR = Path(__file__).resolve().parent
+FAISS_INDEX_PATH = Path(os.getenv("FAISS_INDEX_PATH", BASE_DIR / "Faiss_AP_FT" / "faiss.index"))
+PAPER_IDS_PATH = Path(os.getenv("PAPER_IDS_PATH", BASE_DIR / "Faiss_AP_FT" / "paper_ids.npy"))
+
+app = FastAPI(title="Literature Review Agent API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Optional FAISS + SentenceTransformer lazy loader (only when both index + paper_ids exist)
+_faiss_bundle = None
+
+
+def get_faiss_bundle():
+    global _faiss_bundle
+    if _faiss_bundle is not None:
+        return _faiss_bundle
+    if FAISS_INDEX_PATH.exists() and PAPER_IDS_PATH.exists():
+        import faiss
+        import numpy as np
+        from sentence_transformers import SentenceTransformer
+
+        model = SentenceTransformer("all-mpnet-base-v2")
+        index = faiss.read_index(str(FAISS_INDEX_PATH))
+        index.nprobe = 50
+        paper_ids = np.load(str(PAPER_IDS_PATH))
+        _faiss_bundle = (model, index, paper_ids)
+        return _faiss_bundle
+    return None
+
+
+def get_llm(api_key: Optional[str]) -> ChatGoogleGenerativeAI:
+    key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+    if not key:
+        raise HTTPException(
+            status_code=400,
+            detail="Missing Gemini API key. Provide it in the form or set GEMINI_API_KEY on the server.",
+        )
+    return ChatGoogleGenerativeAI(model="gemini-2.0-flash", google_api_key=key)
+
+
+def fix_arxiv_id(arxiv_id: str) -> str:
+    arxiv_id = str(arxiv_id).strip()
+    if "." in arxiv_id:
+        parts = arxiv_id.split(".")
+        if len(parts[0]) == 3:
+            parts[0] = "0" + parts[0]
+        if len(parts) > 1 and len(parts[1]) < 4:
+            parts[1] = parts[1].ljust(4, "0")
+        return ".".join(parts)
+    return arxiv_id
+
+
+def extract_text_from_arxiv(arxiv_id: str) -> str:
+    clean_id = fix_arxiv_id(arxiv_id)
+    pdf_url = f"https://arxiv.org/pdf/{clean_id}.pdf"
+    try:
+        resp = requests.get(pdf_url, timeout=15)
+        if resp.status_code != 200:
+            return ""
+        doc = fitz.open(stream=resp.content, filetype="pdf")
+        text = "".join(page.get_text() for page in doc)
+        return re.sub(r"\s+", " ", text).strip()[:15000]
+    except Exception:
+        return ""
+
+
+def search_arxiv_live(keywords: List[str], max_results: int = 8) -> List[Dict[str, str]]:
+    query = " OR ".join(f'all:"{kw.strip()}"' for kw in keywords[:6] if kw.strip())
+    if not query:
+        return []
+    url = "https://export.arxiv.org/api/query"
+    params = {
+        "search_query": query,
+        "start": 0,
+        "max_results": max_results,
+        "sortBy": "relevance",
+        "sortOrder": "descending",
+    }
+    resp = requests.get(url, params=params, timeout=20)
+    resp.raise_for_status()
+    root = ET.fromstring(resp.text)
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    results: List[Dict[str, str]] = []
+    for entry in root.findall("atom:entry", ns):
+        raw_id = entry.findtext("atom:id", default="", namespaces=ns)
+        arxiv_id = raw_id.rsplit("/abs/", 1)[-1].split("v")[0]
+        title = re.sub(r"\s+", " ", entry.findtext("atom:title", default="", namespaces=ns)).strip()
+        abstract = re.sub(r"\s+", " ", entry.findtext("atom:summary", default="", namespaces=ns)).strip()
+        published = entry.findtext("atom:published", default="", namespaces=ns)[:10]
+        if arxiv_id and title:
+            results.append(
+                {
+                    "id": arxiv_id,
+                    "title": title,
+                    "abstract": abstract,
+                    "published": published,
+                    "url": f"https://arxiv.org/abs/{arxiv_id}",
+                }
+            )
+    return results
+
+
+class StartRequest(BaseModel):
+    query: str = Field(..., min_length=3)
+    api_key: Optional[str] = None
+
+
+class StartResponse(BaseModel):
+    template: str
+    questions: List[str]
+    keywords: List[str]
+    mode: str
+
+
+class RunRequest(BaseModel):
+    query: str = Field(..., min_length=3)
+    template: str = Field(..., min_length=3)
+    keywords: List[str] = Field(..., min_length=1)
+    api_key: Optional[str] = None
+    max_papers: int = Field(default=5, ge=2, le=10)
+
+
+class PaperResult(BaseModel):
+    id: str
+    title: str
+    url: str
+    summary: str
+
+
+class RunResponse(BaseModel):
+    papers: List[PaperResult]
+    data_summary: str
+    review: str
+    evaluation: str
+    mode: str
+
+
+@app.get("/api/health")
+def health():
+    bundle = get_faiss_bundle()
+    return {
+        "status": "ok",
+        "mode": "faiss" if bundle is not None else "arxiv_live",
+        "faiss_index_present": FAISS_INDEX_PATH.exists(),
+        "paper_ids_present": PAPER_IDS_PATH.exists(),
+    }
+
+
+@app.post("/api/start", response_model=StartResponse)
+def start_review(req: StartRequest):
+    llm = get_llm(req.api_key)
+
+    template_prompt = f"""Based on the following query, generate a set of questions that need to be answered to create a literature review on the topic.
+
+Query: {req.query}
+
+Generate 7 to 10 specific and complete questions.
+Just generate the questions, no need to answer them.
+Format: One question per line.
+Only questions are required, no additional text."""
+
+    template = llm.invoke(template_prompt).content.strip()
+    questions = [line.strip() for line in template.splitlines() if line.strip()]
+
+    kw_prompt = f"""Based on the following query and template, suggest 5-10 relevant keywords to locate academic papers.
+
+Query: {req.query}
+Template: {template}
+Return your answer as a comma-separated list.
+Just provide the keywords, no additional text.
+No fullstop at the end."""
+
+    raw_kw = llm.invoke(kw_prompt).content.strip()
+    keywords = [kw.strip().rstrip(".") for kw in raw_kw.split(",") if kw.strip()]
+
+    mode = "faiss" if get_faiss_bundle() is not None else "arxiv_live"
+    return StartResponse(template=template, questions=questions, keywords=keywords, mode=mode)
+
+
+@app.post("/api/run", response_model=RunResponse)
+def run_review(req: RunRequest):
+    llm = get_llm(req.api_key)
+    bundle = get_faiss_bundle()
+    mode = "faiss" if bundle is not None else "arxiv_live"
+
+    paper_candidates: List[Dict[str, str]] = []
+    if bundle is not None:
+        model, index, paper_ids = bundle
+        query_text = " ".join(req.keywords)
+        query_embedding = model.encode([query_text], convert_to_numpy=True)
+        _, I = index.search(query_embedding, k=req.max_papers)
+        for idx in I[0]:
+            pid = str(paper_ids[idx])
+            paper_candidates.append(
+                {
+                    "id": pid,
+                    "title": f"arXiv:{pid}",
+                    "abstract": "",
+                    "url": f"https://arxiv.org/abs/{fix_arxiv_id(pid)}",
+                }
+            )
+    else:
+        paper_candidates = search_arxiv_live(req.keywords, max_results=req.max_papers)
+
+    if not paper_candidates:
+        raise HTTPException(status_code=404, detail="No papers found for the provided keywords.")
+
+    summarized_papers: List[PaperResult] = []
+    for paper in paper_candidates[: req.max_papers]:
+        full_text = extract_text_from_arxiv(paper["id"])
+        source_text = full_text or paper.get("abstract", "")
+        if not source_text:
+            continue
+
+        sum_prompt = f"""Generate a concise 250-word structured summary of this paper focusing on:
+- Core research problem
+- Methodology used
+- Key findings
+- Significance of results
+
+Title: {paper['title']}
+Paper text: {source_text[:12000]}"""
+
+        summary = llm.invoke(sum_prompt).content.strip()
+        summarized_papers.append(
+            PaperResult(
+                id=paper["id"],
+                title=paper["title"],
+                url=paper["url"],
+                summary=summary,
+            )
+        )
+
+    if not summarized_papers:
+        raise HTTPException(status_code=502, detail="Could not extract or summarize any retrieved papers.")
+
+    summary_blocks = "\n\n".join(
+        f"Paper {i + 1}: {p.title} ({p.id})\nSummary: {p.summary}"
+        for i, p in enumerate(summarized_papers)
+    )
+
+    data_sum_prompt = f"""Query = {req.query}
+Template = {req.template}
+Summaries:
+{summary_blocks}
+
+For the given query, template, and summaries, answer 3 to 5 key questions using the given summaries.
+Give answers in paragraph format with specific citations to the papers above."""
+
+    data_summary = llm.invoke(data_sum_prompt).content.strip()
+
+    review_prompt = f"""Generate a detailed and well-structured 'Related Work' section for the query: "{req.query}".
+Organize it with clear academic headings (Introduction, Theoretical Foundations, Experimental or Algorithmic Approaches, Key Findings, Current Challenges, Future Directions).
+
+Data Provided:
+{data_summary}"""
+
+    review = llm.invoke(review_prompt).content.strip()
+
+    eval_prompt = f"""You are a critical evaluator of literature reviews. Evaluate the following literature review on "{req.query}" and determine if it meets academic standards.
+
+Review to evaluate:
+{review}
+
+Evaluate on: Comprehensiveness, Structure, Critical analysis, Coherence, Academic style.
+If the review meets all criteria adequately, respond ONLY with "ACCEPTABLE".
+Otherwise respond ONLY with "NEEDS IMPROVEMENT"."""
+
+    evaluation = llm.invoke(eval_prompt).content.strip()
+
+    return RunResponse(
+        papers=summarized_papers,
+        data_summary=data_summary,
+        review=review,
+        evaluation=evaluation,
+        mode=mode,
+    )
+
+
+# Serve static website assets and index.html from the same origin
+if (BASE_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(BASE_DIR / "assets")), name="assets")
+
+
+@app.get("/")
+def serve_index():
+    return FileResponse(str(BASE_DIR / "index.html"))
+
+
+@app.get("/favicon.svg")
+def serve_favicon():
+    return FileResponse(str(BASE_DIR / "favicon.svg"))
+
+
+@app.get("/README.md")
+def serve_readme():
+    return FileResponse(str(BASE_DIR / "README.md"))

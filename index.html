@@ -65,6 +65,19 @@
   #workflow .panel { --p-h: 320px; }
   #architecture .dg-panel { --p-h: 420px; height: var(--p-h); background: var(--bg); border: 1px solid rgb(255 255 255 / .1); border-radius: var(--r-lg); overflow: hidden; }
   #quickstart .qs-panel { --p-h: 360px; height: var(--p-h); background: var(--surface); border: 1px solid rgb(255 255 255 / .1); border-radius: var(--r-lg); position: relative; overflow: hidden; }
+  .runner-box { background: var(--surface); border: 1px solid rgb(255 255 255 / .1); border-radius: var(--r-lg); padding: var(--s-6); display: grid; gap: var(--s-4); }
+  .runner-out { background: var(--surface); border: 1px solid rgb(255 255 255 / .1); border-radius: var(--r-lg); padding: var(--s-6); display: grid; gap: var(--s-4); align-content: start; min-height: 540px; max-height: 760px; overflow: auto; }
+  .runner-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .runner-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: rgb(255 255 255 / .06); border: 1px solid rgb(255 255 255 / .14); border-radius: var(--r-sm); font-size: 14px; color: var(--ink); }
+  .runner-chip button { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }
+  .runner-chip button:hover { color: var(--ink); }
+  .runner-tabs { display: flex; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid rgb(255 255 255 / .1); padding-bottom: 12px; }
+  .runner-tab { background: transparent; border: 1px solid rgb(255 255 255 / .14); color: var(--muted); padding: 6px 12px; border-radius: var(--r-btn); font-size: 14px; cursor: pointer; }
+  .runner-tab.is-on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 500; }
+  .runner-pre { white-space: pre-wrap; font-family: var(--font-text); font-size: 15px; line-height: 1.6; color: var(--ink); margin: 0; }
+  .runner-paper { padding: 12px 0; border-bottom: 1px solid rgb(255 255 255 / .08); display: grid; gap: 6px; }
+  .runner-paper:last-child { border-bottom: 0; }
+  .runner-badge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: var(--r-sm); font-size: 13px; font-weight: 500; background: rgb(218 250 156 / .15); color: var(--accent); }
   .close__word { font-size: clamp(32px, 6.2vw, 94px); }
   .app-frame-wrap { margin-top: var(--s-6); }
   .app-frame-wrap .ui-win { width: 100%; min-height: 440px; }
@@ -114,10 +127,11 @@
       </div>
       <div class="nav__item"><a class="nav__link" href="#workflow">Workflow</a></div>
       <div class="nav__item"><a class="nav__link" href="#architecture">Architecture</a></div>
+      <div class="nav__item"><a class="nav__link" href="#runner">Live Runner</a></div>
       <div class="nav__item"><a class="nav__link" href="#quickstart">Quickstart</a></div>
     </nav>
     <div class="nav__actions">
-      <a class="btn btn--primary" href="#quickstart">Get the source code</a>
+      <a class="btn btn--primary" href="#runner">Run the agent</a>
     </div>
     <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -344,6 +358,64 @@
     </div>
   </section>
 
+  <section class="section" id="runner" style="--h: 2" aria-labelledby="runner-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="runner-h">Run the agent on your query. <span class="muted">Generate questions, edit keywords, and synthesize arXiv papers.</span></h2>
+      </div>
+      <div class="grid grid--top fill">
+        <div class="span-5 runner-box">
+          <div class="field">
+            <label for="r-api">Backend API URL</label>
+            <input id="r-api" type="url" placeholder="https://your-backend.hf.space or http://127.0.0.1:7860" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="r-query">Research query</label>
+            <input id="r-query" type="text" value="Ion-Specific Effects in Colloid-Colloid Interactions" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="r-key">Gemini API key (optional if set on server)</label>
+            <input id="r-key" type="password" placeholder="AIza..." autocomplete="off">
+          </div>
+          <div class="btn-row">
+            <button class="btn btn--primary" type="button" id="r-start">Generate questions and keywords</button>
+          </div>
+          <div class="field">
+            <label for="r-add-kw">Edit keywords</label>
+            <div style="display:flex;gap:8px;">
+              <input id="r-add-kw" type="text" placeholder="Add keyword (e.g. Hofmeister series)" autocomplete="off" style="flex:1">
+              <button class="btn btn--secondary" type="button" id="r-add-btn">Add</button>
+            </div>
+          </div>
+          <div class="runner-chips" id="r-chips" aria-label="Active search keywords"></div>
+          <div class="btn-row">
+            <button class="btn btn--primary" type="button" id="r-run" disabled>Run literature review</button>
+          </div>
+          <p class="t-small muted" id="r-status" role="status">Enter a backend URL and query to start the 6-node workflow.</p>
+        </div>
+        <div class="span-6 start-7 runner-out" aria-live="polite">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div class="runner-tabs" role="tablist" aria-label="Agent outputs">
+              <button class="runner-tab is-on" type="button" role="tab" aria-selected="true" data-rtab="questions">Questions</button>
+              <button class="runner-tab" type="button" role="tab" aria-selected="false" data-rtab="papers">Papers</button>
+              <button class="runner-tab" type="button" role="tab" aria-selected="false" data-rtab="review">Related Work</button>
+            </div>
+            <span class="runner-badge" id="r-eval">Ready</span>
+          </div>
+          <div id="r-pane-questions">
+            <p class="runner-pre muted">Generated 7 to 10 research questions from Template Generator will appear here.</p>
+          </div>
+          <div id="r-pane-papers" hidden>
+            <p class="runner-pre muted">Retrieved and summarized arXiv papers from Data Curator will appear here.</p>
+          </div>
+          <div id="r-pane-review" hidden>
+            <p class="runner-pre muted">Final Related Work section from Review Generator will appear here.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="section bg-dots" id="quickstart" style="--h: 1" aria-labelledby="quickstart-h">
     <div class="wrap">
       <div class="section-head">
@@ -426,5 +498,152 @@
 <script type="module" src="assets/motion/motion.js"></script>
 <script type="module" src="assets/layout/layout.js"></script>
 <script type="module" src="assets/diagrams/mount.js"></script>
+<script>
+(() => {
+  const apiInput = document.getElementById('r-api');
+  const queryInput = document.getElementById('r-query');
+  const keyInput = document.getElementById('r-key');
+  const startBtn = document.getElementById('r-start');
+  const addInput = document.getElementById('r-add-kw');
+  const addBtn = document.getElementById('r-add-btn');
+  const chipsEl = document.getElementById('r-chips');
+  const runBtn = document.getElementById('r-run');
+  const statusEl = document.getElementById('r-status');
+  const evalEl = document.getElementById('r-eval');
+  const panes = {
+    questions: document.getElementById('r-pane-questions'),
+    papers: document.getElementById('r-pane-papers'),
+    review: document.getElementById('r-pane-review')
+  };
+  if (!apiInput) return;
+
+  const isLocalOrHostedBackend = !location.hostname.endsWith('github.io') && location.protocol.startsWith('http');
+  apiInput.value = localStorage.getItem('lra_api_url') || (isLocalOrHostedBackend ? location.origin : '');
+  apiInput.addEventListener('change', () => localStorage.setItem('lra_api_url', apiInput.value.trim()));
+
+  let state = { template: '', keywords: [] };
+
+  function renderChips() {
+    chipsEl.innerHTML = '';
+    state.keywords.forEach((kw, idx) => {
+      const chip = document.createElement('span');
+      chip.className = 'runner-chip';
+      const txt = document.createElement('span');
+      txt.textContent = kw;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.setAttribute('aria-label', `Remove ${kw}`);
+      del.textContent = '×';
+      del.addEventListener('click', () => {
+        state.keywords.splice(idx, 1);
+        renderChips();
+        runBtn.disabled = state.keywords.length === 0 || !state.template;
+      });
+      chip.append(txt, del);
+      chipsEl.appendChild(chip);
+    });
+    runBtn.disabled = state.keywords.length === 0 || !state.template;
+  }
+
+  function showTab(name) {
+    document.querySelectorAll('[data-rtab]').forEach((b) => {
+      const on = b.getAttribute('data-rtab') === name;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    Object.entries(panes).forEach(([k, el]) => { el.hidden = k !== name; });
+  }
+
+  document.querySelectorAll('[data-rtab]').forEach((btn) => {
+    btn.addEventListener('click', () => showTab(btn.getAttribute('data-rtab')));
+  });
+
+  addBtn.addEventListener('click', () => {
+    const raw = addInput.value.trim();
+    if (!raw) return;
+    raw.split(',').map((s) => s.trim()).filter(Boolean).forEach((kw) => {
+      if (!state.keywords.includes(kw)) state.keywords.push(kw);
+    });
+    addInput.value = '';
+    renderChips();
+  });
+
+  function baseUrl() {
+    return apiInput.value.trim().replace(/\/+$/, '');
+  }
+
+  startBtn.addEventListener('click', async () => {
+    const base = baseUrl();
+    if (!base) {
+      statusEl.textContent = 'Set the Backend API URL first (e.g. http://127.0.0.1:7860 or your Hugging Face Space URL).';
+      return;
+    }
+    startBtn.disabled = true;
+    statusEl.textContent = 'Running template_generator and suggest_keywords...';
+    evalEl.textContent = 'Generating';
+    try {
+      const res = await fetch(`${base}/api/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: queryInput.value.trim(), api_key: keyInput.value.trim() || null })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      state.template = data.template;
+      state.keywords = data.keywords || [];
+      renderChips();
+      panes.questions.innerHTML = `<pre class="runner-pre">${data.template.replace(/</g, '&lt;')}</pre>`;
+      showTab('questions');
+      evalEl.textContent = data.mode === 'faiss' ? 'FAISS ready' : 'arXiv live ready';
+      statusEl.textContent = `Generated ${data.questions.length} questions and ${state.keywords.length} keywords. Edit keywords or run the review.`;
+    } catch (err) {
+      statusEl.textContent = `Error: ${err.message}`;
+      evalEl.textContent = 'Error';
+    } finally {
+      startBtn.disabled = false;
+    }
+  });
+
+  runBtn.addEventListener('click', async () => {
+    const base = baseUrl();
+    if (!base) return;
+    runBtn.disabled = true;
+    startBtn.disabled = true;
+    statusEl.textContent = 'Running Data Curator, Data Summarizer, Review Generator, and Review Evaluator...';
+    evalEl.textContent = 'Running';
+    try {
+      const res = await fetch(`${base}/api/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: queryInput.value.trim(),
+          template: state.template,
+          keywords: state.keywords,
+          api_key: keyInput.value.trim() || null,
+          max_papers: 5
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      panes.papers.innerHTML = data.papers.map((p) => (
+        `<article class="runner-paper">
+          <div><a class="link" href="${p.url}" target="_blank" rel="noopener">${p.title.replace(/</g, '&lt;')}</a> <span class="t-small muted">(${p.id})</span></div>
+          <p class="runner-pre">${p.summary.replace(/</g, '&lt;')}</p>
+        </article>`
+      )).join('');
+      panes.review.innerHTML = `<pre class="runner-pre">${data.review.replace(/</g, '&lt;')}</pre>`;
+      evalEl.textContent = data.evaluation;
+      showTab('review');
+      statusEl.textContent = `Completed using ${data.papers.length} papers (${data.mode}). Evaluator: ${data.evaluation}.`;
+    } catch (err) {
+      statusEl.textContent = `Error: ${err.message}`;
+      evalEl.textContent = 'Error';
+    } finally {
+      runBtn.disabled = false;
+      startBtn.disabled = false;
+    }
+  });
+})();
+</script>
 </body>
 </html>
