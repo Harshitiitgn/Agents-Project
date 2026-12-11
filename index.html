@@ -528,7 +528,8 @@
   if (!apiInput) return;
 
   const isLocalOrHostedBackend = !location.hostname.endsWith('github.io') && location.protocol.startsWith('http');
-  apiInput.value = localStorage.getItem('lra_api_url') || (isLocalOrHostedBackend ? location.origin : '');
+  const DEFAULT_BACKEND = 'https://literature-review-agent-ysjs.onrender.com';
+  apiInput.value = localStorage.getItem('lra_api_url') || (isLocalOrHostedBackend ? location.origin : DEFAULT_BACKEND);
   apiInput.addEventListener('change', () => localStorage.setItem('lra_api_url', apiInput.value.trim()));
 
   let state = { template: '', keywords: [] };
