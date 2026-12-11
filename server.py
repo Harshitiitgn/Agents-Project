@@ -72,6 +72,31 @@ PROVIDER_DEFAULTS = {
 }
 
 
+_resolved_models: Dict[str, str] = {}
+
+
+def _pick_available_model(base_url: str, key: str) -> Optional[str]:
+    try:
+        r = requests.get(
+            f"{base_url.rstrip('/')}/models",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=15,
+        )
+        if not r.ok:
+            return None
+        items = r.json().get("data", [])
+        ids = [m.get("id", "") for m in items if m.get("id")]
+        skip = ("whisper", "guard", "tts", "embed", "moderation", "safeguard", "playai")
+        chat_ids = [m for m in ids if not any(s in m.lower() for s in skip)]
+        for pref in ("llama-3.3", "llama-3.1-70b", "llama-3.1-8b", "qwen", "llama", "gemma", "mixtral"):
+            for m in chat_ids:
+                if pref in m.lower():
+                    return m
+        return chat_ids[0] if chat_ids else None
+    except Exception:
+        return None
+
+
 def invoke_llm(
     prompt: str,
     api_key: Optional[str] = None,
@@ -81,7 +106,12 @@ def invoke_llm(
 ) -> str:
     prov = (provider or os.getenv("LLM_PROVIDER", "groq")).strip().lower()
     defaults = PROVIDER_DEFAULTS.get(prov, PROVIDER_DEFAULTS["groq"])
-    chosen_model = (model or os.getenv("LLM_MODEL") or defaults["model"]).strip()
+    chosen_model = (
+        model
+        or _resolved_models.get(prov)
+        or os.getenv("LLM_MODEL")
+        or defaults["model"]
+    ).strip()
     chosen_base = (base_url or os.getenv("LLM_BASE_URL") or defaults["base_url"] or "").strip()
 
     key = (
@@ -111,19 +141,28 @@ def invoke_llm(
             data = resp.json()
             return data["candidates"][0]["content"]["parts"][0]["text"].strip()
 
-        resp = requests.post(
-            f"{chosen_base.rstrip('/')}/chat/completions",
-            headers={
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": chosen_model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.3,
-            },
-            timeout=60,
-        )
+        def _post(m: str):
+            return requests.post(
+                f"{chosen_base.rstrip('/')}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": m,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": 0.3,
+                },
+                timeout=60,
+            )
+
+        resp = _post(chosen_model)
+        if resp.status_code == 404:
+            fallback = _pick_available_model(chosen_base, key)
+            if fallback and fallback != chosen_model:
+                _resolved_models[prov] = fallback
+                resp = _post(fallback)
+
         if not resp.ok:
             raise HTTPException(status_code=502, detail=f"{prov} API error ({resp.status_code}): {resp.text[:300]}")
         data = resp.json()
