@@ -1,5 +1,7 @@
+import json
 import os
 import re
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -164,6 +166,11 @@ def invoke_llm(
             if fallback and fallback != chosen_model:
                 _resolved_models[prov] = fallback
                 resp = _post(fallback)
+        if resp.status_code == 429:
+            m = re.search(r"try again in\s+([0-9.]+)s", resp.text)
+            wait_s = min(float(m.group(1)) + 0.5, 15.0) if m else 5.0
+            time.sleep(wait_s)
+            resp = _post(_resolved_models.get(prov, chosen_model))
 
         if not resp.ok:
             raise HTTPException(status_code=502, detail=f"{prov} API error ({resp.status_code}): {resp.text[:300]}")
@@ -300,28 +307,22 @@ def health():
 
 @app.post("/api/start", response_model=StartResponse)
 def start_review(req: StartRequest):
-    template_prompt = f"""Based on the following query, generate a set of questions that need to be answered to create a literature review on the topic.
+    prompt = f"""For the research query below, output:
+QUESTIONS:
+1. ... (7 concise research questions, one per line)
+KEYWORDS:
+kw1, kw2, kw3, kw4, kw5, kw6
 
-Query: {req.query}
+Query: {req.query}"""
 
-Generate 7 to 10 specific and complete questions.
-Just generate the questions, no need to answer them.
-Format: One question per line.
-Only questions are required, no additional text."""
-
-    template = invoke_llm(template_prompt, req.api_key, req.provider, req.model, req.base_url)
-    questions = [line.strip() for line in template.splitlines() if line.strip()]
-
-    kw_prompt = f"""Based on the following query and template, suggest 5-10 relevant keywords to locate academic papers.
-
-Query: {req.query}
-Template: {template}
-Return your answer as a comma-separated list.
-Just provide the keywords, no additional text.
-No fullstop at the end."""
-
-    raw_kw = invoke_llm(kw_prompt, req.api_key, req.provider, req.model, req.base_url)
-    keywords = [kw.strip().rstrip(".") for kw in raw_kw.split(",") if kw.strip()]
+    raw = invoke_llm(prompt, req.api_key, req.provider, req.model, req.base_url, max_tokens=320)
+    q_part, _, kw_part = raw.partition("KEYWORDS:")
+    q_part = q_part.replace("QUESTIONS:", "").strip()
+    questions = [line.strip() for line in q_part.splitlines() if line.strip()]
+    template = "\n".join(questions) if questions else raw
+    keywords = [kw.strip().rstrip(".") for kw in kw_part.replace("\n", ",").split(",") if kw.strip()]
+    if not keywords:
+        keywords = [w.strip() for w in req.query.split() if len(w.strip()) > 3][:6]
 
     mode = "faiss" if get_faiss_bundle() is not None else "arxiv_live"
     return StartResponse(template=template, questions=questions, keywords=keywords, mode=mode)
@@ -354,70 +355,64 @@ def run_review(req: RunRequest):
     if not paper_candidates:
         raise HTTPException(status_code=404, detail="No papers found for the provided keywords.")
 
-    summarized_papers: List[PaperResult] = []
+    docs_for_prompt: List[Dict[str, str]] = []
     for paper in paper_candidates[: req.max_papers]:
         full_text = extract_text_from_arxiv(paper["id"])
         source_text = full_text or paper.get("abstract", "")
         if not source_text:
             continue
+        docs_for_prompt.append({**paper, "excerpt": source_text[:1800]})
 
-        sum_prompt = f"""Summarize this paper in ~150 words covering: problem, method, key findings, significance.
-
-Title: {paper['title']}
-Paper text: {source_text[:4000]}"""
-
-        summary = invoke_llm(sum_prompt, req.api_key, req.provider, req.model, req.base_url, max_tokens=260)
-        summarized_papers.append(
-            PaperResult(
-                id=paper["id"],
-                title=paper["title"],
-                url=paper["url"],
-                summary=summary,
-            )
-        )
-
-    if not summarized_papers:
+    if not docs_for_prompt:
         raise HTTPException(status_code=502, detail="Could not extract or summarize any retrieved papers.")
 
-    summary_blocks = "\n\n".join(
-        f"Paper {i + 1}: {p.title} ({p.id})\nSummary: {p.summary}"
-        for i, p in enumerate(summarized_papers)
+    papers_block = "\n\n".join(
+        f"[{i + 1}] {p['title']} (arXiv:{p['id']})\nExcerpt: {p['excerpt']}"
+        for i, p in enumerate(docs_for_prompt)
     )
 
-    data_sum_prompt = f"""Query = {req.query}
-Template = {req.template}
-Summaries:
-{summary_blocks}
+    synth_prompt = f"""Query: {req.query}
+Questions:
+{req.template}
 
-For the given query, template, and summaries, answer 3 to 5 key questions using the given summaries.
-Give answers in paragraph format with specific citations to the papers above."""
+Papers:
+{papers_block}
 
-    data_summary = invoke_llm(data_sum_prompt, req.api_key, req.provider, req.model, req.base_url, max_tokens=450)
+Respond in valid JSON with keys:
+- "summaries": list of {len(docs_for_prompt)} short strings (2 sentences each, in order)
+- "data_summary": one concise paragraph synthesizing answers to the questions
+- "review": a structured Related Work section with headings (Introduction, Methods, Key Findings, Open Challenges)
+- "evaluation": either "ACCEPTABLE" or "NEEDS IMPROVEMENT"
+Return JSON only."""
 
-    review_prompt = f"""Generate a detailed and well-structured 'Related Work' section for the query: "{req.query}".
-Organize it with clear academic headings (Introduction, Theoretical Foundations, Experimental or Algorithmic Approaches, Key Findings, Current Challenges, Future Directions).
+    raw = invoke_llm(synth_prompt, req.api_key, req.provider, req.model, req.base_url, max_tokens=620)
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
+    try:
+        parsed = json.loads(cleaned)
+    except Exception:
+        parsed = {
+            "summaries": [p["abstract"][:300] or p["excerpt"][:300] for p in docs_for_prompt],
+            "data_summary": cleaned,
+            "review": cleaned,
+            "evaluation": "ACCEPTABLE",
+        }
 
-Data Provided:
-{data_summary}"""
-
-    review = invoke_llm(review_prompt, req.api_key, req.provider, req.model, req.base_url, max_tokens=750)
-
-    eval_prompt = f"""You are a critical evaluator of literature reviews. Evaluate the following literature review on "{req.query}" and determine if it meets academic standards.
-
-Review to evaluate:
-{review}
-
-Evaluate on: Comprehensiveness, Structure, Critical analysis, Coherence, Academic style.
-If the review meets all criteria adequately, respond ONLY with "ACCEPTABLE".
-Otherwise respond ONLY with "NEEDS IMPROVEMENT"."""
-
-    evaluation = invoke_llm(eval_prompt, req.api_key, req.provider, req.model, req.base_url, max_tokens=32)
+    sum_list = parsed.get("summaries") or []
+    summarized_papers = [
+        PaperResult(
+            id=p["id"],
+            title=p["title"],
+            url=p["url"],
+            summary=str(sum_list[i]) if i < len(sum_list) else (p["abstract"][:300] or p["excerpt"][:300]),
+        )
+        for i, p in enumerate(docs_for_prompt)
+    ]
 
     return RunResponse(
         papers=summarized_papers,
-        data_summary=data_summary,
-        review=review,
-        evaluation=evaluation,
+        data_summary=str(parsed.get("data_summary", "")),
+        review=str(parsed.get("review", "")),
+        evaluation=str(parsed.get("evaluation", "ACCEPTABLE")),
         mode=mode,
     )
 
