@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -49,14 +50,58 @@ def get_faiss_bundle():
     return None
 
 
-def get_llm(api_key: Optional[str]) -> ChatGoogleGenerativeAI:
-    key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+PROVIDER_DEFAULTS = {
+    "groq": {
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "llama-3.3-70b-versatile",
+        "env": "GROQ_API_KEY",
+    },
+    "openrouter": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "meta-llama/llama-3.3-70b-instruct:free",
+        "env": "OPENROUTER_API_KEY",
+    },
+    "huggingface": {
+        "base_url": "https://router.huggingface.co/v1",
+        "model": "Qwen/Qwen2.5-72B-Instruct",
+        "env": "HF_TOKEN",
+    },
+    "gemini": {
+        "base_url": None,
+        "model": "gemini-2.0-flash",
+        "env": "GEMINI_API_KEY",
+    },
+}
+
+
+def get_llm(
+    api_key: Optional[str] = None,
+    provider: Optional[str] = None,
+    model: Optional[str] = None,
+    base_url: Optional[str] = None,
+):
+    prov = (provider or os.getenv("LLM_PROVIDER", "groq")).strip().lower()
+    defaults = PROVIDER_DEFAULTS.get(prov, PROVIDER_DEFAULTS["groq"])
+    chosen_model = (model or os.getenv("LLM_MODEL") or defaults["model"]).strip()
+    chosen_base = (base_url or os.getenv("LLM_BASE_URL") or defaults["base_url"] or "").strip()
+
+    key = (
+        api_key
+        or os.getenv("LLM_API_KEY", "")
+        or os.getenv(defaults["env"], "")
+        or os.getenv("GEMINI_API_KEY", "")
+    ).strip()
+
     if not key:
         raise HTTPException(
             status_code=400,
-            detail="Missing Gemini API key. Provide it in the form or set GEMINI_API_KEY on the server.",
+            detail=f"Missing API key for provider '{prov}'. Enter it in the form or set LLM_API_KEY on the server.",
         )
-    return ChatGoogleGenerativeAI(model="gemini-2.0-flash", google_api_key=key)
+
+    if prov == "gemini":
+        return ChatGoogleGenerativeAI(model=chosen_model, google_api_key=key)
+
+    return ChatOpenAI(model=chosen_model, api_key=key, base_url=chosen_base)
 
 
 def fix_arxiv_id(arxiv_id: str) -> str:
@@ -124,6 +169,9 @@ def search_arxiv_live(keywords: List[str], max_results: int = 8) -> List[Dict[st
 class StartRequest(BaseModel):
     query: str = Field(..., min_length=3)
     api_key: Optional[str] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    base_url: Optional[str] = None
 
 
 class StartResponse(BaseModel):
@@ -138,6 +186,9 @@ class RunRequest(BaseModel):
     template: str = Field(..., min_length=3)
     keywords: List[str] = Field(..., min_length=1)
     api_key: Optional[str] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    base_url: Optional[str] = None
     max_papers: int = Field(default=5, ge=2, le=10)
 
 
@@ -169,7 +220,7 @@ def health():
 
 @app.post("/api/start", response_model=StartResponse)
 def start_review(req: StartRequest):
-    llm = get_llm(req.api_key)
+    llm = get_llm(req.api_key, req.provider, req.model, req.base_url)
 
     template_prompt = f"""Based on the following query, generate a set of questions that need to be answered to create a literature review on the topic.
 
@@ -200,7 +251,7 @@ No fullstop at the end."""
 
 @app.post("/api/run", response_model=RunResponse)
 def run_review(req: RunRequest):
-    llm = get_llm(req.api_key)
+    llm = get_llm(req.api_key, req.provider, req.model, req.base_url)
     bundle = get_faiss_bundle()
     mode = "faiss" if bundle is not None else "arxiv_live"
 

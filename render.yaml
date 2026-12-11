@@ -7,5 +7,9 @@ services:
     envVars:
       - key: PORT
         value: 7860
-      - key: GEMINI_API_KEY
+      - key: LLM_PROVIDER
+        value: groq
+      - key: LLM_MODEL
+        value: llama-3.3-70b-versatile
+      - key: LLM_API_KEY
         sync: false

@@ -374,8 +374,17 @@
             <input id="r-query" type="text" value="Ion-Specific Effects in Colloid-Colloid Interactions" autocomplete="off">
           </div>
           <div class="field">
-            <label for="r-key">Gemini API key (optional if set on server)</label>
-            <input id="r-key" type="password" placeholder="AIza..." autocomplete="off">
+            <label for="r-provider">Model provider</label>
+            <select id="r-provider">
+              <option value="groq">Groq — Llama 3.3 70B (open source, free tier)</option>
+              <option value="openrouter">OpenRouter — Llama 3.3 70B (:free)</option>
+              <option value="huggingface">Hugging Face — Qwen 2.5 72B</option>
+              <option value="gemini">Google Gemini — 2.0 Flash</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="r-key">Provider API key (optional if set on server)</label>
+            <input id="r-key" type="password" placeholder="gsk_... / sk-or-... / hf_..." autocomplete="off">
           </div>
           <div class="btn-row">
             <button class="btn btn--primary" type="button" id="r-start">Generate questions and keywords</button>
@@ -502,6 +511,7 @@
 (() => {
   const apiInput = document.getElementById('r-api');
   const queryInput = document.getElementById('r-query');
+  const providerInput = document.getElementById('r-provider');
   const keyInput = document.getElementById('r-key');
   const startBtn = document.getElementById('r-start');
   const addInput = document.getElementById('r-add-kw');
@@ -585,7 +595,11 @@
       const res = await fetch(`${base}/api/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: queryInput.value.trim(), api_key: keyInput.value.trim() || null })
+        body: JSON.stringify({
+          query: queryInput.value.trim(),
+          provider: providerInput.value,
+          api_key: keyInput.value.trim() || null
+        })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
@@ -619,6 +633,7 @@
           query: queryInput.value.trim(),
           template: state.template,
           keywords: state.keywords,
+          provider: providerInput.value,
           api_key: keyInput.value.trim() || null,
           max_papers: 5
         })
